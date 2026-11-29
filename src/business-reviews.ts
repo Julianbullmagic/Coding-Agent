@@ -367,6 +367,7 @@ export async function runBusinessTool(
     getCredentials: () => Promise<{ clientId: string; clientSecret: string } | null>,
     saveTokens: (tokens: OAuthTokens) => Promise<void>,
     onAuthorize: (url: string) => Promise<string | undefined>,
+    clearTokens: () => Promise<void> = async () => {},
 ): Promise<BusinessResult> {
     const mutatedArgs: Record<string, unknown> = { ...args };
     const validation = validateBusinessArgs(mutatedArgs);
@@ -396,12 +397,14 @@ export async function runBusinessTool(
 
     if (isTokenExpired(tokens)) {
         if (!tokens.refresh_token) {
+            await clearTokens();
             return { ok: false, message: 'Google Business Profile token expired and cannot be refreshed. Re-authorize.', needsAuthorization: true };
         }
         try {
             tokens = await refreshBusinessAccessToken(credentials.clientId, credentials.clientSecret, tokens.refresh_token);
             await saveTokens(tokens);
         } catch {
+            await clearTokens();
             return { ok: false, message: 'Failed to refresh Google Business Profile token. Re-authorize.', needsAuthorization: true };
         }
     }

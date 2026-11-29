@@ -440,6 +440,7 @@ export async function runCalendarTool(
     getCredentials: () => Promise<{ clientId: string; clientSecret: string } | null>,
     saveTokens: (tokens: OAuthTokens) => Promise<void>,
     onAuthorize: (url: string) => Promise<string | undefined>,
+    clearTokens: () => Promise<void> = async () => {},
 ): Promise<CalendarResult> {
     const mutatedArgs: Record<string, unknown> = { ...args };
     const validation = validateCalendarArgs(mutatedArgs);
@@ -470,13 +471,21 @@ export async function runCalendarTool(
 
     if (isTokenExpired(tokens)) {
         if (!tokens.refresh_token) {
+            // No refresh token: the stored token is unusable, so drop it so the
+            // next attempt re-triggers the browser authorization instead of
+            // looping on the same broken token forever.
+            await clearTokens();
             return { ok: false, message: 'Google Calendar token expired and cannot be refreshed. Re-authorize.', needsAuthorization: true };
         }
         try {
             tokens = await refreshAccessToken(credentials.clientId, credentials.clientSecret, tokens.refresh_token);
             await saveTokens(tokens);
         } catch {
-            return { ok: false, message: 'Failed to refresh Google Calendar token. Re-authorize.', needsAuthorization: true };
+            // Refresh failed (e.g. revoked/expired refresh token). Forget the
+            // stale token automatically so the user is re-prompted rather than
+            // stuck on a dead token requiring a manual "forget tokens" step.
+            await clearTokens();
+            return { ok: false, message: 'Google Calendar token expired. Re-authorization required.', needsAuthorization: true };
         }
     }
 

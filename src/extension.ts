@@ -105,6 +105,10 @@ function createCalendarHandler(context: vscode.ExtensionContext): (args: Record<
     return async (rawArgs: Record<string, unknown>): Promise<string> => {
         const args = rawArgs as unknown as CalendarToolArgs;
 
+        const clearTokens = async () => {
+            await context.globalState.update(GOOGLE_TOKENS_SECRET, undefined);
+        };
+
         // Read-only list runs directly.
         if (isReadOnly(args.action)) {
             const result = await runCalendarTool(
@@ -126,6 +130,7 @@ function createCalendarHandler(context: vscode.ExtensionContext): (args: Record<
                     await context.globalState.update(GOOGLE_TOKENS_SECRET, tokens);
                 },
                 async () => undefined,
+                clearTokens,
             );
             if (result.needsAuthorization) {
                 return JSON.stringify({ needsAuthorization: true, message: result.message });
@@ -177,10 +182,16 @@ function createCalendarHandler(context: vscode.ExtensionContext): (args: Record<
 
         if (isCalendarTokenExpired(tokens)) {
             if (tokens.refresh_token) {
-                tokens = await refreshAccessToken(credentials.clientId, credentials.clientSecret, tokens.refresh_token);
-                await context.globalState.update(GOOGLE_TOKENS_SECRET, tokens);
+                try {
+                    tokens = await refreshAccessToken(credentials.clientId, credentials.clientSecret, tokens.refresh_token);
+                    await context.globalState.update(GOOGLE_TOKENS_SECRET, tokens);
+                } catch {
+                    await clearTokens();
+                    return JSON.stringify({ error: 'Calendar token expired. Cleared automatically — please try again to re-authorize in the browser.' });
+                }
             } else {
-                return JSON.stringify({ error: 'Calendar token expired. Re-authorize by reconfiguring Google Calendar.' });
+                await clearTokens();
+                return JSON.stringify({ error: 'Calendar token expired. Cleared automatically — please try again to re-authorize in the browser.' });
             }
         }
 
@@ -217,6 +228,9 @@ function createGmailHandler(context: vscode.ExtensionContext): (args: Record<str
         const saveTokens = async (tokens: { access_token: string; refresh_token?: string; expires_at?: number }) => {
             await context.globalState.update(GMAIL_TOKENS_SECRET, tokens);
         };
+        const clearTokens = async () => {
+            await context.globalState.update(GMAIL_TOKENS_SECRET, undefined);
+        };
 
         // Open the browser and exchange the authorization code. Shared by both
         // the read-only and mutation paths so that any un-authenticated Gmail
@@ -242,6 +256,7 @@ function createGmailHandler(context: vscode.ExtensionContext): (args: Record<str
                 readTokens,
                 async () => credentials,
                 saveTokens,
+                clearTokens,
             );
             if (!result.needsAuthorization) {
                 return JSON.stringify(result);
@@ -250,7 +265,7 @@ function createGmailHandler(context: vscode.ExtensionContext): (args: Record<str
             // authorization, surface the message to the user (e.g. invalid creds).
             try {
                 await authorize();
-                const retried = await runGmailTool(args, readTokens, async () => credentials, saveTokens);
+                const retried = await runGmailTool(args, readTokens, async () => credentials, saveTokens, clearTokens);
                 return JSON.stringify(retried);
             } catch (error) {
                 const detail = error instanceof Error ? error.message : 'Unknown error';
@@ -278,10 +293,16 @@ function createGmailHandler(context: vscode.ExtensionContext): (args: Record<str
 
         if (isGmailTokenExpired(tokens)) {
             if (tokens.refresh_token) {
-                tokens = await refreshGmailAccessToken(credentials.clientId, credentials.clientSecret, tokens.refresh_token);
-                await saveTokens(tokens);
+                try {
+                    tokens = await refreshGmailAccessToken(credentials.clientId, credentials.clientSecret, tokens.refresh_token);
+                    await saveTokens(tokens);
+                } catch {
+                    await clearTokens();
+                    return JSON.stringify({ error: 'Gmail token expired. Cleared automatically — please try again to re-authorize in the browser.' });
+                }
             } else {
-                return JSON.stringify({ error: 'Gmail token expired. Re-authorize by reconfiguring Google credentials.' });
+                await clearTokens();
+                return JSON.stringify({ error: 'Gmail token expired. Cleared automatically — please try again to re-authorize in the browser.' });
             }
         }
 
@@ -323,6 +344,9 @@ function createBusinessReviewsHandler(context: vscode.ExtensionContext): (args: 
         const saveTokens = async (tokens: { access_token: string; refresh_token?: string; expires_at?: number }) => {
             await context.globalState.update(BUSINESS_TOKENS_SECRET, tokens);
         };
+        const clearTokens = async () => {
+            await context.globalState.update(BUSINESS_TOKENS_SECRET, undefined);
+        };
 
         const authorize = async (): Promise<{ access_token: string; refresh_token?: string; expires_at?: number }> => {
             const authUrl = buildBusinessAuthorizationUrl(credentials.clientId);
@@ -346,13 +370,14 @@ function createBusinessReviewsHandler(context: vscode.ExtensionContext): (args: 
                 async () => credentials,
                 saveTokens,
                 async () => undefined,
+                clearTokens,
             );
             if (!result.needsAuthorization) {
                 return JSON.stringify(result);
             }
             try {
                 await authorize();
-                const retried = await runBusinessTool(args, readTokens, async () => credentials, saveTokens, async () => undefined);
+                const retried = await runBusinessTool(args, readTokens, async () => credentials, saveTokens, async () => undefined, clearTokens);
                 return JSON.stringify(retried);
             } catch (error) {
                 const detail = error instanceof Error ? error.message : 'Unknown error';
@@ -378,10 +403,16 @@ function createBusinessReviewsHandler(context: vscode.ExtensionContext): (args: 
 
         if (isBusinessTokenExpired(tokens)) {
             if (tokens.refresh_token) {
-                tokens = await refreshBusinessAccessToken(credentials.clientId, credentials.clientSecret, tokens.refresh_token);
-                await saveTokens(tokens);
+                try {
+                    tokens = await refreshBusinessAccessToken(credentials.clientId, credentials.clientSecret, tokens.refresh_token);
+                    await saveTokens(tokens);
+                } catch {
+                    await clearTokens();
+                    return JSON.stringify({ error: 'Google Business Profile token expired. Cleared automatically — please try again to re-authorize in the browser.' });
+                }
             } else {
-                return JSON.stringify({ error: 'Google Business Profile token expired. Re-authorize by reconfiguring Google credentials.' });
+                await clearTokens();
+                return JSON.stringify({ error: 'Google Business Profile token expired. Cleared automatically — please try again to re-authorize in the browser.' });
             }
         }
 

@@ -437,6 +437,7 @@ export async function runGmailTool(
     getTokens: () => Promise<OAuthTokens | null>,
     getCredentials: () => Promise<{ clientId: string; clientSecret: string } | null>,
     saveTokens: (tokens: OAuthTokens) => Promise<void>,
+    clearTokens?: () => Promise<void>,
 ): Promise<GmailResult> {
     const validation = validateGmailArgs(args as unknown as Record<string, unknown>);
     if (validation) {
@@ -466,12 +467,14 @@ export async function runGmailTool(
 
     if (isTokenExpired(tokens)) {
         if (!tokens.refresh_token) {
+            if (clearTokens) await clearTokens();
             return { ok: false, message: 'Gmail token expired and cannot be refreshed. Re-authorize.', needsAuthorization: true };
         }
         try {
             tokens = await refreshGmailAccessToken(credentials.clientId, credentials.clientSecret, tokens.refresh_token);
             await saveTokens(tokens);
         } catch {
+            if (clearTokens) await clearTokens();
             return { ok: false, message: 'Failed to refresh Gmail token. Re-authorize.', needsAuthorization: true };
         }
     }

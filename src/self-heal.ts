@@ -73,6 +73,15 @@ export function classifySource(error: unknown): ErrorSource {
     const lower = message.toLowerCase();
     // Provider-specific checks first (GLM is the most specific provider tag).
     if (lower.includes('glm') || lower.includes('zhipu') || lower.includes('bigmodel')) return 'glm-request';
+    // Billing/balance errors from the DeepSeek API ("Insufficient Balance
+    // (request_id: ...)") used to fall through every keyword check and be
+    // filed as 'unknown', which meant a successful DeepSeek request never
+    // resolved them and they re-queued for repair on every session start.
+    // Recognize them (plus the related 402/payment-required shape) and file
+    // them under 'deepseek-request' so resolveSource clears them once the
+    // account is topped up and a request succeeds.
+    if (lower.includes('insufficient balance') || lower.includes('insufficient_quota')
+        || lower.includes('payment required') || lower.includes('request_id:')) return 'deepseek-request';
     // Precise model-check matches: the strings actually thrown by
     // src/model-check.ts (request failure, unreadable model list, timeout),
     // rather than any message that merely mentions "model". These must run
