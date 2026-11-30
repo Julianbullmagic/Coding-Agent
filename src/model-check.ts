@@ -76,6 +76,18 @@ export function describeNetworkError(error: unknown, label: string): Error {
     );
 }
 
+/**
+ * True for transient network failures (DNS hiccups, connection resets, timeouts)
+ * where a short retry is likely to succeed. DNS resolution intermittently
+ * failing (getaddrinfo ENOTFOUND) was observed repeatedly for
+ * api.deepseek.com, so the model check retries a couple of times before
+ * surfacing the diagnostic.
+ */
+function isTransientNetworkError(error: unknown): boolean {
+    const message = String(error instanceof Error ? error.message : error).toLowerCase();
+    return /enotfound|eai_again|econnreset|epipe|etimedout|timed out|econnaborted/.test(message);
+}
+
 function extractHostname(rawMessage: string): string {
     const match = rawMessage.match(/\b(?:getaddrinfo\s+)?(?:ENOTFOUND|EAI_[A-Z]+)\s+([^\s,;]+)/i);
     if (match && match[1] && !/^ENOTFOUND$/i.test(match[1])) {
@@ -140,9 +152,30 @@ function requestText(url: URL, apiKey?: string): Promise<string> {
     });
 }
 
+/**
+ * Run requestText with a bounded retry for transient network failures (DNS
+ * lookup flaps, connection resets). The final failure still surfaces the full
+ * describeNetworkError diagnostic.
+ */
+async function requestTextWithRetry(url: URL, apiKey?: string, maxAttempts = 3): Promise<string> {
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+            return await requestText(url, apiKey);
+        } catch (error) {
+            lastError = error;
+            if (!isTransientNetworkError(error) || attempt === maxAttempts) {
+                throw error;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 750 * attempt));
+        }
+    }
+    throw lastError;
+}
+
 /** Fetch the currently available DeepSeek models from the public list-models endpoint. */
 export async function fetchAvailableModels(apiKey?: string): Promise<Array<{ id: string; name: string }>> {
-    const body = await requestText(new URL(MODELS_ENDPOINT), apiKey);
+    const body = await requestTextWithRetry(new URL(MODELS_ENDPOINT), apiKey);
     let parsed: ListModelsResponse;
     try {
         parsed = JSON.parse(body) as ListModelsResponse;
@@ -211,7 +244,7 @@ export async function checkLatestModel(
 
     let version = '';
     try {
-        const pricingHtml = await requestText(new URL(PRICING_PAGE_URL));
+        const pricingHtml = await requestTextWithRetry(new URL(PRICING_PAGE_URL));
         version = extractModelVersion(pricingHtml, selectedId);
     } catch {
         // The pricing page is a best-effort enhancement. Keep going without a pinned version.
