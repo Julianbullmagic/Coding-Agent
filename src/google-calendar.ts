@@ -504,6 +504,119 @@ export async function runCalendarTool(
 }
 
 /**
+ * True when a raw Calendar API event represents a recurring series or an
+ * expanded instance of one. Bookings (one-off appointments) never have these.
+ */
+export function isRecurringEvent(item: unknown): boolean {
+    if (!item || typeof item !== 'object') return false;
+    const candidate = item as Record<string, unknown>;
+    if (Array.isArray(candidate.recurrence) && candidate.recurrence.length > 0) return true;
+    if (typeof candidate.recurringEventId === 'string' && candidate.recurringEventId) return true;
+    return false;
+}
+
+/**
+ * Keywords that mark an event as a general calendar entry rather than a
+ * one-off booking (e.g. a person's name). Matched case-insensitively.
+ */
+const BOOKING_STOPWORDS = [
+    'meeting', 'rally', 'picnic', 'protest', 'forum', 'launch', 'screening',
+    'concert', 'action', 'dinner', 'lunch', 'call', 'catch up', 'review',
+    'standup', 'stand-up', 'planning', 'training', 'workshop', 'class',
+    'appointment', 'booking', 'party', 'hangout', 'sync', 'stand up', '1:1',
+    'focus', 'gym', 'yoga', 'recurring', 'weekly', 'fortnightly',
+];
+
+/**
+ * Heuristic: does this event look like a personal booking? The user's
+ * bookings are "mostly people's names", so we treat short Title-Case titles
+ * as bookings, and also accept short titles that carry a location while
+ * avoiding obvious meeting/activity keywords.
+ */
+export function looksLikeBooking(summary: string, location?: string): boolean {
+    const raw = (summary ?? '').trim();
+    if (!raw) return false;
+    const text = raw.toLowerCase();
+    if (BOOKING_STOPWORDS.some((word) => text.includes(word))) return false;
+
+    // Strip digits/punctuation (e.g. "Sarah 2pm", "John - follow up").
+    const cleaned = raw.replace(/[^\p{L}\s'-]/gu, ' ').replace(/\s+/g, ' ').trim();
+    if (!cleaned) return false;
+    const words = cleaned.split(' ');
+    if (words.length > 4) return false;
+
+    // All words start with an uppercase letter (allow leading ' or -).
+    const nameLike = words.every((w) => /^\p{Lu}/u.test(w) || /^['-]\p{L}/u.test(w));
+    if (nameLike) return true;
+
+    // Fallback: short non-name title that still has an address attached.
+    return Boolean(location && location.trim()) && words.length <= 6;
+}
+
+export interface BookingEvent {
+    id: string;
+    summary: string;
+    start: string;
+    location?: string;
+}
+
+/**
+ * Build the chat notification text for the week's bookings. Returns '' when
+ * there is nothing to show. Events without a location get a follow-up nudge.
+ */
+export function buildBookingReminderMessage(bookings: BookingEvent[]): string {
+    if (!bookings || bookings.length === 0) return '';
+    const lines: string[] = ['📅 Bookings for the week ahead:', ''];
+    for (const booking of bookings) {
+        const start = booking.start ? new Date(booking.start) : undefined;
+        let when = booking.start || 'unknown time';
+        if (start && !isNaN(start.getTime())) {
+            const isAllDay = !booking.start || !booking.start.includes('T');
+            when = isAllDay
+                ? start.toLocaleDateString()
+                : start.toLocaleString(undefined, {
+                    weekday: 'short', day: 'numeric', month: 'short',
+                    hour: 'numeric', minute: '2-digit',
+                });
+        }
+        const where = booking.location && booking.location.trim()
+            ? '📍 ' + booking.location.trim()
+            : '⚠️ No address yet — follow up to get the address';
+        lines.push('• ' + when + ' — ' + booking.summary);
+        lines.push('  ' + where);
+    }
+    return lines.join('\n');
+}
+
+/**
+ * Fetch the primary calendar for the next 7 days, drop recurring events,
+ * keep likely bookings, and return the reminder message (or null).
+ */
+export async function fetchWeekBookingReminder(accessToken: string, now: Date = new Date()): Promise<string | null> {
+    const timeMax = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const params = new URLSearchParams({
+        timeMin: now.toISOString(),
+        timeMax,
+        orderBy: 'startTime',
+        singleEvents: 'true',
+        maxResults: '50',
+    });
+    const url = 'https://www.googleapis.com/calendar/v3/calendars/primary/events?' + params.toString();
+    const result = await httpsRequestJson(url, 'GET', undefined, { Authorization: 'Bearer ' + accessToken });
+    const items: any[] = Array.isArray(result?.items) ? result.items : [];
+    const bookings: BookingEvent[] = items
+        .filter((item) => !isRecurringEvent(item))
+        .filter((item) => looksLikeBooking(item.summary ?? '', item.location))
+        .map((item) => ({
+            id: item.id ?? '',
+            summary: item.summary ?? '(no title)',
+            start: item.start?.dateTime || item.start?.date || '',
+            location: item.location,
+        }));
+    return buildBookingReminderMessage(bookings);
+}
+
+/**
  * Execute a confirmed mutation.
  */
 export async function runConfirmedMutation(
