@@ -1046,6 +1046,7 @@ export class CodingAgent {
                 if (!text) {
                     throw new Error('DeepSeek returned an empty response.');
                 }
+                this.emitProgress('── awaiting your input ──');
                 return text;
             }
             if (round === normalizedMaxToolRounds) {
@@ -1162,6 +1163,7 @@ export class CodingAgent {
                 if (!text) {
                     throw new Error('GLM returned an empty response.');
                 }
+                this.emitProgress('── awaiting your input ──');
                 return text;
             }
             if (round === normalizedMaxToolRounds) {
