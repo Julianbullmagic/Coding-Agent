@@ -525,6 +525,7 @@ const BOOKING_STOPWORDS = [
     'standup', 'stand-up', 'planning', 'training', 'workshop', 'class',
     'appointment', 'booking', 'party', 'hangout', 'sync', 'stand up', '1:1',
     'focus', 'gym', 'yoga', 'recurring', 'weekly', 'fortnightly',
+    'run', 'walk', 'exercise', 'grocery', 'shopping', 'errands', 'todo',
 ];
 
 /**
@@ -543,14 +544,28 @@ export function looksLikeBooking(summary: string, location?: string): boolean {
     const cleaned = raw.replace(/[^\p{L}\s'-]/gu, ' ').replace(/\s+/g, ' ').trim();
     if (!cleaned) return false;
     const words = cleaned.split(' ');
+
+    // A single non-stopword word is treated as a person's name or a short
+    // one-off task regardless of casing, so lowercased names like "stefania"
+    // still surface (with the follow-up nudge when there is no address).
+    if (words.length === 1) return true;
+
     if (words.length > 4) return false;
 
     // All words start with an uppercase letter (allow leading ' or -).
     const nameLike = words.every((w) => /^\p{Lu}/u.test(w) || /^['-]\p{L}/u.test(w));
     if (nameLike) return true;
 
-    // Fallback: short non-name title that still has an address attached.
-    return Boolean(location && location.trim()) && words.length <= 6;
+    // Short title with an address attached is assumed to be a booking even if
+    // it is not Title-Case (e.g. "inspection", "pick up keys").
+    if (location && location.trim()) {
+        return words.length <= 6;
+    }
+
+    // Short all-lowercase multi-word title with no address is still treated
+    // as a booking when every word looks like a lowercased name fragment
+    // (e.g. "sarah jane") rather than a sentence.
+    return words.every((w) => /^[\p{Ll}][\p{Ll}'-]*$/u.test(w));
 }
 
 export interface BookingEvent {
