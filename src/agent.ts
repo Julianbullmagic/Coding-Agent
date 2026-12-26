@@ -734,7 +734,7 @@ async function fetchPageDeepSeek(apiKey: string, rawUrl: string): Promise<string
     if (!['http:', 'https:'].includes(pageUrl.protocol) || pageUrl.username || pageUrl.password) {
         throw new Error('Only public HTTP(S) URLs without embedded credentials can be fetched.');
     }
-    const page = await requestJson<{ title?: string; content?: string }>(
+    const page = await requestJsonWithRetry<{ title?: string; content?: string }>(
         new URL('https://api.deepseek.com/v1/tools/fetch'),
         JSON.stringify({ url: pageUrl.toString() }),
         apiKey,
